@@ -94,7 +94,9 @@ econoris-wrapper/
 │   ├── database/
 │   │   ├── .env
 │   │   └── secrets/              ← mots de passe de la base et de l'API, connexion des migrations
-│   ├── api/.env
+│   ├── api/
+│   │   ├── .env
+│   │   └── secrets/              ← clé VAPID qui signe les notifications web (générée une seule fois)
 │   └── app/.env
 ├── backups/                      ← sauvegardes chiffrées de la base et de env/ (jamais versionnées)
 ├── config/                       ← configuration de l'application web pour l'essai local
@@ -110,6 +112,8 @@ econoris-wrapper/
 ⚠️ **`env/app/.env` est servi à tous les visiteurs par nginx.** Ne jamais y mettre de secret.
 
 Les fichiers de `secrets/` sont lisibles par tous sur la machine, parce que chaque conteneur les lit avec son propre utilisateur : c'est le dossier, en `700`, qui les protège. Ne pas changer ces droits.
+
+⚠️ **Ne jamais modifier ni supprimer `env/api/secrets/vapid_private_key`.** Les navigateurs abonnés aux notifications ne reconnaissent que cette clé : avec une nouvelle clé, plus aucun ne recevrait de rappel, jusqu'à ce que chaque utilisateur les réactive. `sync-env.sh` la crée seulement si elle manque. Un fichier vide désactive les notifications web, sans gêner le reste de l'API.
 
 # Prérequis
 

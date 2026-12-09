@@ -10,6 +10,9 @@ readonly MIGRATIONS_ENV_FILE="env/database/secrets/migrations.env"
 readonly API_DATABASE_ROLE="econoris_api"
 readonly API_DATABASE_PASSWORD_FILE="env/database/secrets/api_db_password"
 
+# Signs the web push notifications: read by the docker-compose.yml of econoris-api, from env/api/secrets/
+readonly API_VAPID_PRIVATE_KEY_FILE="env/api/secrets/vapid_private_key"
+
 readonly BACKUP_RECIPIENTS_FILE="env/backup-recipients.txt"
 readonly BACKUP_ENCRYPTION_REQUIREMENT="backups need age to be installed and an age public key in ${BACKUP_RECIPIENTS_FILE}"
 
@@ -34,6 +37,19 @@ read_env_value() {
 # Letters and digits only: the password goes unescaped in a connection URL and in SQL statements
 generate_database_password() {
     openssl rand -hex 32
+}
+
+
+# A P-256 private key in base64url without padding (32 bytes), the format of web-push.
+# In the DER output of OpenSSL, the key comes right after a header of 7 bytes:
+# 30 77 (sequence), 02 01 01 (version), 04 20 (the 32 bytes of the key follow).
+generate_vapid_private_key() {
+    openssl ecparam -name prime256v1 -genkey -noout -outform DER \
+        | tail -c +8 \
+        | head -c 32 \
+        | base64 \
+        | tr -d '=\n' \
+        | tr '/+' '_-'
 }
 
 
