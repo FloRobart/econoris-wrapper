@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Writes an encrypted, compressed archive of env/ to a folder, then removes the oldest ones.
-# env/ holds the only copy of the passwords of the database and of the API: without it, a
-# database restored from a backup could no longer be reached by anyone.
+# Writes an encrypted, compressed archive of env/ and of the .env at the root to a folder, then removes
+# the oldest ones. env/ holds the only copy of the passwords of the database and of the API: without it,
+# a database restored from a backup could no longer be reached by anyone.
 #
 # Encrypted with the same public key as the backups of the database: whoever holds the private
 # key can already read all the data, which these passwords only give access to.
@@ -11,8 +11,9 @@ set -euo pipefail
 readonly BACKUP_RETENTION_COUNT="${BACKUP_RETENTION_COUNT:-30}"
 
 # The archive keeps the permissions of the files, so that a restoration gives back the same ones.
-# The .partial files are left out: sync-env.sh only leaves them after an interrupted run.
-readonly ARCHIVE_COMMAND="tar --create --gzip --file - --exclude='*.partial' env"
+# An installation that has not been updated yet may have no .env at the root.
+# shellcheck disable=SC2016 # Expanded by the shell of the source
+readonly ARCHIVE_COMMAND='tar --create --gzip --file - env $(ls .env 2> /dev/null)'
 
 project_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly project_directory
@@ -28,12 +29,12 @@ print_usage() {
 Utilisation : $(basename "$0") [-h] [-p port] [-o dossier] [source]
 
 À quoi sert ce script :
-  Sauvegarde le dossier env/ (configuration et mots de passe), le compresse et le chiffre
-  avec la clé publique de env/backup-recipients.txt, la même que pour la base.
+  Sauvegarde le fichier .env et le dossier env/ (configuration et mots de passe), les compresse
+  et les chiffre avec la clé publique de env/backup-recipients.txt, la même que pour la base.
   Les ${BACKUP_RETENTION_COUNT} dernières sauvegardes du dossier sont gardées
   (BACKUP_RETENTION_COUNT pour changer ce nombre).
 
-Source : le dossier econoris-wrapper qui contient env/.
+Source : le dossier econoris-wrapper qui contient .env et env/.
   - Un chemin sur cette machine. Par défaut : ${project_directory}
   - Ou [utilisateur@]serveur:chemin, pour passer par SSH. Le chemin est absolu, ou relatif
     au dossier personnel. L'archive est chiffrée sur le serveur : seule la version

@@ -11,6 +11,9 @@ Il ne définit aucun service et ne contient aucune version. Chaque dépôt garde
 - [Comment ça fonctionne](#comment-ça-fonctionne)
 - [Réseaux](#réseaux)
 - [Structure](#structure)
+- [Configuration](#configuration)
+  - [Les adresses de ce serveur](#les-adresses-de-ce-serveur)
+  - [Les valeurs privées](#les-valeurs-privées)
 - [Prérequis](#prérequis)
 - [Mettre en service](#mettre-en-service)
   - [Reprendre une ancienne sauvegarde](#reprendre-une-ancienne-sauvegarde)
@@ -26,7 +29,7 @@ Il ne définit aucun service et ne contient aucune version. Chaque dépôt garde
   - [Comment elles sont chiffrées](#comment-elles-sont-chiffrées)
   - [Créer la clé de sauvegarde](#créer-la-clé-de-sauvegarde)
   - [Restaurer](#restaurer)
-  - [Sauvegarder et restaurer env/](#sauvegarder-et-restaurer-env)
+  - [Sauvegarder et restaurer la configuration](#sauvegarder-et-restaurer-la-configuration)
 - [Changer le mot de passe de la base](#changer-le-mot-de-passe-de-la-base)
 - [Essayer en local](#essayer-en-local)
 - [Ce qu'un dépôt doit respecter](#ce-quun-dépôt-doit-respecter)
@@ -45,21 +48,22 @@ Le wrapper assemble trois sources :
 |---|---|---|
 | Comment lancer chaque service | Le `docker-compose.yml` de chaque dépôt, sur sa branche `main` | Chaque dépôt |
 | Le programme | Les images Docker `latest` | La CI de chaque dépôt |
-| Les secrets et réglages de cette machine | Le dossier `env/`, jamais versionné | Toi, sur le serveur |
+| Les adresses, réglages et secrets de cette machine | Le fichier `.env` et le dossier `env/`, jamais versionnés | Toi, sur le serveur |
 
 - **Tout passe par `include`, une fonction native de Docker Compose.** `docker-compose.yml` pointe vers le fichier de chaque dépôt sur GitHub. Compose le télécharge et le met en cache lui-même.
 - **`main` tient lieu de « dernière release »** : la CI publie une version à chaque merge sur `main`. Git n'a pas de référence vers « la dernière release », et Compose ne sait inclure que depuis une référence git.
 - **Chaque dépôt lit son propre dossier dans `env/`**, comme s'il tournait seul. Les noms de variables ne peuvent donc pas entrer en conflit.
-- **`docker-compose.override.yml` relie les dépôts** : il branche Traefik sur le réseau de chaque service exposé, donne à l'API son propre rôle dans la base, et garantit que les migrations et ce rôle sont prêts avant le démarrage de l'API.
+- **Un seul fichier se remplit à la main, `.env`.** Le reste de `env/` en est déduit : voir [Configuration](#configuration).
+- **`docker-compose.override.yml` relie les dépôts** : il branche Traefik sur le réseau de chaque service exposé, donne à Traefik et à l'application web les fichiers propres à ce serveur, et garantit que les migrations et le rôle de l'API sont prêts avant son démarrage.
 - **L'API n'utilise pas le propriétaire de la base.** Elle se connecte avec le rôle `econoris_api`, qui peut seulement lire et écrire les lignes des tables : une injection SQL ne pourrait ni modifier le schéma ni exécuter de code sur le serveur. Le service `econoris-api-role` d'`econoris-database` crée ce rôle et lui donne ses droits à chaque déploiement.
 
 Au lancement de `deploy.sh`, dans l'ordre :
 
-1. **Vérifie `env/`.** Il s'arrête si un `.env` vient d'être créé, si une release demande une nouvelle variable ou si les sauvegardes ne peuvent pas être chiffrées. Rien n'a encore été touché.
+1. **Met à jour et vérifie la configuration.** Il recopie les valeurs de `.env` dans `env/`. Il s'arrête si un `.env` vient d'être créé, si une release demande une nouvelle variable ou si les sauvegardes ne peuvent pas être chiffrées. Aucun conteneur n'a encore été touché.
 2. **Télécharge les images.**
 3. **Sauvegarde et chiffre la base**, si elle tourne déjà.
 4. **Démarre tout dans l'ordre** : la base, les migrations manquantes, le rôle de l'API, puis l'API. Traefik, l'application web et la vitrine démarrent en parallèle. Si une migration échoue, l'API n'est pas mise à jour et le script s'arrête en erreur.
-5. **Recrée le conteneur web**, pour qu'il serve bien la configuration actuelle.
+5. **Recrée le conteneur web**, pour qu'il serve bien la configuration actuelle. Traefik et l'API ne le sont que si un de leurs fichiers privés a changé.
 
 # Réseaux
 
@@ -79,7 +83,7 @@ Ce que cela garantit :
 - **Les services exposés ne peuvent pas se joindre entre eux.** Seul Traefik les atteint, et chacun avec son propre réseau.
 - **Seuls l'API, les migrations et le service qui crée le rôle de l'API atteignent la base.** Traefik ne la voit pas.
 - **La base, l'application web et la vitrine n'ont aucun accès à Internet.** Une image compromise ne peut rien envoyer dehors.
-- **Aucun conteneur n'a accès à l'API Docker.** Traefik lit ses routes dans `dynamic/routes.yml` d'`econoris-proxy`.
+- **Aucun conteneur n'a accès à l'API Docker.** Traefik lit ses routes dans le dossier `dynamic/` d'`econoris-proxy`.
 
 # Structure
 
@@ -88,32 +92,76 @@ econoris-wrapper/
 ├── docker-compose.yml            ← liste des dépôts à assembler
 ├── docker-compose.override.yml   ← ce qui relie les dépôts (chargé automatiquement)
 ├── docker-compose.local.yml      ← essai local : ports sur 127.0.0.1
+├── .env.example                  ← modèle de .env, avec les adresses d'econoris.fr
+├── .env                          ← le seul fichier à remplir (jamais versionné)
 ├── env/                          ← configuration de cette machine (jamais versionnée)
 │   ├── backup-recipients.txt     ← clé publique qui chiffre les sauvegardes
-│   ├── proxy/.env
+│   ├── proxy/
+│   │   ├── .env
+│   │   └── instance-routes.yml   ← routes propres à ce serveur
 │   ├── database/
 │   │   ├── .env
 │   │   └── secrets/              ← mots de passe de la base et de l'API, connexion des migrations
 │   ├── api/
 │   │   ├── .env
-│   │   └── secrets/              ← clé VAPID qui signe les notifications web (générée une seule fois)
-│   └── app/.env
-├── backups/                      ← sauvegardes chiffrées de la base et de env/ (jamais versionnées)
+│   │   └── secrets/              ← connexion à la base, clé VAPID
+│   └── app/
+│       ├── .env
+│       └── api-sources.conf      ← adresses que l'application web peut appeler
+├── backups/                      ← sauvegardes chiffrées de la base et de la configuration (jamais versionnées)
 ├── config/                       ← configuration de l'application web pour l'essai local
 └── scripts/
     ├── deploy.sh                 ← vérifie, sauvegarde, puis démarre ou met à jour
     ├── backup.sh                 ← sauvegarde et chiffre la base dans backups/
-    ├── backup-env.sh             ← sauvegarde et chiffre env/ dans backups/
-    ├── sync-env.sh               ← crée env/ et repère les variables manquantes
+    ├── backup-env.sh             ← sauvegarde et chiffre .env et env/ dans backups/
+    ├── sync-env.sh               ← crée env/, y recopie les valeurs de .env et repère ce qui manque
     ├── rotate-database-password.sh ← change les mots de passe de la base et de l'API
     └── lib/                      ← fonctions partagées entre les scripts (env/, sauvegardes et SSH)
 ```
 
+# Configuration
+
+## Les adresses de ce serveur
+
+Elles sont toutes dans `.env`, à la racine. L'exemple contient celles d'econoris.fr :
+
+| Variable | À quoi elle sert |
+|---|---|
+| `APP_DOMAIN` | Domaine de l'application web |
+| `API_DOMAIN` | Domaine de l'API |
+| `AUTH_URL` | Adresse de ton FlorAccess, le serveur d'authentification |
+| `LETSENCRYPT_EMAIL` | Adresse email donnée à Let's Encrypt pour les certificats HTTPS |
+
+À chaque déploiement, `sync-env.sh` en déduit les valeurs suivantes. Il est donc inutile de les modifier dans `env/` : elles seraient remplacées.
+
+| Fichier | Ce qui en est déduit |
+|---|---|
+| `env/proxy/.env` | `APP_DOMAIN`, `API_DOMAIN`, `LETSENCRYPT_EMAIL` |
+| `env/api/.env` | `AUTH_APP_URL`, `CORS_ALLOWED_ORIGINS` |
+| `env/app/.env` | `AUTH_URL`, `DATA_URL` |
+| `env/app/api-sources.conf` | Les adresses que le navigateur accepte d'appeler depuis l'application |
+
+Les autres réglages de `env/` ne sont jamais modifiés. ⚠️ **Sur ta propre instance, mettre ton adresse dans `VAPID_SUBJECT` de `env/api/.env`** : c'est elle que les services de notification des navigateurs contactent en cas de problème.
+
 ⚠️ **`env/app/.env` est servi à tous les visiteurs par nginx.** Ne jamais y mettre de secret.
 
-Les fichiers de `secrets/` sont lisibles par tous sur la machine, parce que chaque conteneur les lit avec son propre utilisateur : c'est le dossier, en `700`, qui les protège. Ne pas changer ces droits.
+Le site vitrine n'a aucun réglage : il est toujours lancé, et n'existe que pour `econoris.fr`. Sur une autre instance, il ne sert à rien mais ne gêne pas. Traefik signale seulement dans ses logs qu'il n'obtient pas de certificat pour `econoris.fr`.
 
-⚠️ **Ne jamais modifier ni supprimer `env/api/secrets/vapid_private_key`.** Les navigateurs abonnés aux notifications ne reconnaissent que cette clé : avec une nouvelle clé, plus aucun ne recevrait de rappel, jusqu'à ce que chaque utilisateur les réactive. `sync-env.sh` la crée seulement si elle manque. Un fichier vide désactive les notifications web, sans gêner le reste de l'API.
+## Les valeurs privées
+
+Chacune a son propre fichier, que `sync-env.sh` crée s'il manque et ne remplace jamais :
+
+| Fichier | Contenu |
+|---|---|
+| `env/database/secrets/db_password` et `api_db_password` | Mots de passe de la base et de l'API. Voir [Changer le mot de passe de la base](#changer-le-mot-de-passe-de-la-base) |
+| `env/api/secrets/vapid_private_key` | Clé qui signe les notifications web |
+| `env/proxy/instance-routes.yml` | Routes propres à ce serveur, comme une ancienne adresse à rediriger. Vide au départ. Voir le README d'`econoris-proxy` |
+
+`migrations.env` et `db_uri`, dans les dossiers `secrets/`, sont déduits des mots de passe : ne pas les modifier.
+
+⚠️ **Ne jamais modifier ni supprimer `env/api/secrets/vapid_private_key`.** Les navigateurs abonnés aux notifications ne reconnaissent que cette clé : avec une nouvelle clé, plus aucun ne recevrait de rappel, jusqu'à ce que chaque utilisateur les réactive. Un fichier vide désactive les notifications web, sans gêner le reste de l'API.
+
+Les fichiers de `secrets/` sont lisibles par tous sur la machine, parce que chaque conteneur les lit avec son propre utilisateur : c'est le dossier, en `700`, qui les protège. Ne pas changer ces droits.
 
 # Prérequis
 
@@ -126,7 +174,9 @@ Les fichiers de `secrets/` sont lisibles par tous sur la machine, parce que chaq
     ```
 
 - **Les ports 80 et 443 libres**, donc aucun ancien Traefik encore lancé, et **les domaines qui pointent vers le serveur**.
-- **Un serveur d'authentification joignable** (Floraccess). Il ne fait pas partie de ce dépôt : sans lui, l'application s'affiche mais personne ne peut se connecter. L'API l'appelle par son adresse publique, qui doit donc répondre depuis le serveur lui-même.
+- **Ton propre FlorAccess**, le serveur d'authentification, à installer avec [`floraccess-wrapper`](https://github.com/FloRobart/floraccess-wrapper). Il ne fait pas partie de ce dépôt : sans lui, l'application s'affiche mais personne ne peut se connecter.
+    - L'API l'appelle par son adresse publique, qui doit donc répondre depuis le serveur lui-même.
+    - Il doit accepter les appels de l'application : ajouter `https://` suivi de `APP_DOMAIN` à son `CORS_ALLOWED_ORIGINS`.
 - **Des dépôts conformes à [ces règles](#ce-quun-dépôt-doit-respecter), publiés sur `main`.**
 
 # Mettre en service
@@ -139,9 +189,9 @@ Les fichiers de `secrets/` sont lisibles par tous sur la machine, parce que chaq
     ./scripts/sync-env.sh
     ```
 
-3. Relire `env/`, et remplir à la main :
+3. Remplir à la main :
 
-    - `LETSENCRYPT_EMAIL` dans `env/proxy/.env` ;
+    - `LETSENCRYPT_EMAIL` dans `.env`, ainsi que les adresses si ce ne sont pas celles d'econoris.fr (voir [Configuration](#configuration)) ;
     - la clé publique de sauvegarde, seule sur sa ligne dans le fichier `env/backup-recipients.txt`.
 
 4. **Uniquement pour reprendre les données d'une ancienne installation** : suivre [Reprendre une ancienne sauvegarde](#reprendre-une-ancienne-sauvegarde). À faire avant l'étape suivante.
@@ -217,10 +267,12 @@ Si la base redémarre ou est recréée par une mise à jour, l'API rétablit seu
 `deploy.sh` s'arrête avant de toucher à quoi que ce soit et affiche, par exemple :
 
 ```
-Missing in env/api/.env: MA_NOUVELLE_VARIABLE
+Missing in env/api/.env: MA_NOUVELLE_VARIABLE (in the example: MA_NOUVELLE_VARIABLE=valeur)
 ```
 
 Ajouter la variable dans le fichier indiqué, puis relancer `./scripts/deploy.sh`.
+
+À l'inverse, le script signale sans s'arrêter une variable qui n'est plus dans l'exemple : elle ne sert sans doute plus, et sa ligne peut être supprimée.
 
 ## Une modification de ce dépôt
 
@@ -236,26 +288,29 @@ git pull
 
 ## Un changement de réglage ou de domaine
 
-Modifier le fichier concerné dans `env/`, puis relancer `./scripts/deploy.sh`.
+Modifier le fichier concerné, puis relancer `./scripts/deploy.sh` :
 
-Les adresses écrites dans `scripts/sync-env.sh` ne servent qu'à la création de `env/` : les changer n'a aucun effet sur un `.env` existant. Un domaine se change dans `dynamic/routes.yml` d'`econoris-proxy`, puis passe par `main`. L'adresse de l'API ou de Floraccess se change aussi dans le `connect-src` du `nginx.conf` d'`econoris-app`, sinon le navigateur bloque ses appels, et dans `env/api/.env` et `env/app/.env`.
+- **un domaine ou l'adresse de FlorAccess** : dans `.env`, et seulement là. Aucune image n'est à reconstruire. Faire d'abord pointer le nouveau domaine vers le serveur, et l'ajouter au `CORS_ALLOWED_ORIGINS` de FlorAccess si c'est celui de l'application ;
+- **un autre réglage**, comme la limite de requêtes de l'API : dans `env/`.
+
+L'application Android et l'extension gardent leur propre adresse de serveur, que chaque utilisateur change dans leurs réglages.
 
 # Revenir en arrière
 
-Pour revenir à une ancienne image, écrire sa version dans un fichier `.env` à la racine de ce dépôt (il n'est pas versionné), puis relancer `./scripts/deploy.sh` :
+Pour revenir à une ancienne image, ajouter sa version dans `.env`, puis relancer `./scripts/deploy.sh` :
 
 ```bash
-MIGRATIONS_VERSION=0.1.0
-API_VERSION=2.2.3
-APP_VERSION=3.0.18
-VITRINE_VERSION=1.1.0
+MIGRATIONS_VERSION=<version>
+API_VERSION=<version>
+APP_VERSION=<version>
+VITRINE_VERSION=<version>
 ```
 
 Seules les lignes utiles sont nécessaires. Supprimer la ligne pour revenir à la dernière release.
 
 Trois limites :
 
-- **Seule l'image revient en arrière**, pas son `docker-compose.yml` : pour celui-ci, il faut publier une nouvelle release du dépôt.
+- **Seule l'image revient en arrière**, pas son `docker-compose.yml` : pour celui-ci, il faut publier une nouvelle release du dépôt. L'ancienne image doit donc savoir lire la configuration actuelle. Ce n'est pas le cas de l'API jusqu'à la version 3.3.0, qui ne connaît pas `DB_URI_FILE`.
 - **Les migrations ne reviennent pas en arrière.** Si la version annulée a modifié le schéma, il faut soit une migration corrective, soit restaurer la sauvegarde prise par `deploy.sh`.
 - **L'image de l'ancienne version doit encore exister sur le registre.**
 
@@ -300,7 +355,7 @@ Les 30 dernières sauvegardes sont gardées dans `backups/` (`BACKUP_RETENTION_C
 - **`-p`** donne le port SSH. Sans lui, c'est celui de `~/.ssh/config`, sinon 22.
 - **`-o`** donne le dossier où écrire. Sans lui, c'est `backups/` à côté du script. Les 30 dernières sauvegardes de ce dossier sont gardées.
 - **Le chiffrement a lieu sur le serveur**, avec sa clé publique : seule la version chiffrée passe par SSH. Le serveur a besoin de `age` et de `env/backup-recipients.txt`, comme pour `deploy.sh`.
-- L'utilisateur SSH doit pouvoir lancer `docker` pour `backup.sh`, et lire `env/` pour `backup-env.sh`.
+- L'utilisateur SSH doit pouvoir lancer `docker` pour `backup.sh`, et lire `.env` et `env/` pour `backup-env.sh`.
 
 `./scripts/backup.sh -h` détaille toutes les options.
 
@@ -363,9 +418,9 @@ La restauration se lance **depuis ta machine**, où se trouve la clé privée : 
 
 Il faut tester régulièrement cette restauration, en local : c'est la seule façon de vérifier que la clé privée conservée est la bonne.
 
-## Sauvegarder et restaurer env/
+## Sauvegarder et restaurer la configuration
 
-`env/` contient **la seule copie** des mots de passe de la base et de l'API. Les sauvegardes de la base ne les contiennent pas : sans `env/`, une base restaurée ne serait plus accessible. Il faut le sauvegarder après l'installation et après chaque changement, en particulier après [un changement de mot de passe](#changer-le-mot-de-passe-de-la-base) :
+`env/` contient **la seule copie** des mots de passe de la base et de l'API. Les sauvegardes de la base ne les contiennent pas : sans `env/`, une base restaurée ne serait plus accessible. Il faut le sauvegarder, avec `.env`, après l'installation et après chaque changement, en particulier après [un changement de mot de passe](#changer-le-mot-de-passe-de-la-base) :
 
 ```bash
 ./scripts/backup-env.sh
@@ -380,7 +435,7 @@ mkdir env-restauré
 age --decrypt --identity econoris-backup.key <fichier>.tar.gz.age | tar --extract --gzip --file - --directory env-restauré
 ```
 
-Pour la remettre sur le serveur, depuis ta machine. Les fichiers déjà présents dans `env/` ne sont **pas remplacés** : `tar` les signale, et il faut les supprimer d'abord pour les reprendre de l'archive :
+Pour la remettre sur le serveur, depuis ta machine. Les fichiers déjà présents ne sont **pas remplacés** : `tar` les signale, et il faut les supprimer d'abord pour les reprendre de l'archive. ⚠️ Remettre `.env` avant de lancer un script : `sync-env.sh` en créerait un avec les adresses d'econoris.fr, et les recopierait dans `env/`.
 
 ```bash
 age --decrypt --identity econoris-backup.key <fichier>.tar.gz.age | ssh <serveur> 'cd <dossier du wrapper> && tar --extract --gzip --file - --keep-old-files --preserve-permissions'
@@ -388,7 +443,7 @@ age --decrypt --identity econoris-backup.key <fichier>.tar.gz.age | ssh <serveur
 
 # Changer le mot de passe de la base
 
-La base doit être démarrée. Le script change les deux mots de passe de la base, celui de son propriétaire et celui du rôle de l'API, dans PostgreSQL et dans `env/database/secrets/`. Il redémarre ensuite l'API, qui est coupée quelques secondes.
+La base doit être démarrée. Le script change les deux mots de passe de la base, celui de son propriétaire et celui du rôle de l'API, dans PostgreSQL et dans `env/database/secrets/`. Il met aussi à jour `env/api/secrets/db_uri`, puis redémarre l'API, qui est coupée quelques secondes.
 
 ```bash
 ./scripts/rotate-database-password.sh
@@ -420,7 +475,7 @@ export COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml:docker-compos
 ./scripts/sync-env.sh
 ```
 
-Traefik ne démarre pas, mais Compose lit quand même son fichier : mettre n'importe quelle adresse dans `LETSENCRYPT_EMAIL` de `env/proxy/.env`.
+Traefik ne démarre pas, mais Compose lit quand même son fichier : mettre n'importe quelle adresse dans `LETSENCRYPT_EMAIL` de `.env`. Les autres adresses de `.env` ne servent pas : `docker-compose.local.yml` les remplace par des adresses locales.
 
 Les sauvegardes sont chiffrées aussi en local : `age` et une clé publique dans `env/backup-recipients.txt` sont nécessaires.
 
@@ -442,7 +497,7 @@ Tout supprimer, données de l'essai comprises (⚠️ à ne jamais lancer en pro
 docker compose down --volumes
 ```
 
-Pour développer, utiliser le `docker-compose.dev.yml` du dépôt concerné.
+Pour développer, suivre plutôt le README du dépôt concerné.
 
 # Ce qu'un dépôt doit respecter
 
@@ -452,6 +507,8 @@ Dans son `docker-compose.yml` :
 
 - **Version de l'image en variable** : `image: florobart/mon-projet:${MON_PROJET_VERSION:-latest}`. Elle sert à [revenir en arrière](#revenir-en-arrière). Cette variable ne doit pas figurer dans son `.env.example`, sinon la version resterait figée.
 - **Aucun port publié et aucun label Traefik.** L'accès se fait par une route dans `dynamic/routes.yml` d'`econoris-proxy`.
+- **Aucun domaine en dur** : une variable de son `.env`, que `sync-env.sh` remplit à partir du `.env` de la racine.
+- **Chaque valeur privée dans son propre fichier.** Le `.env` ne contient que son chemin, dans une variable `…_FILE`.
 - **Un `name` explicite sur chaque réseau.** Il reste ainsi le même quel que soit le projet qui lance le dépôt, ce qui permet à deux dépôts de partager un réseau même lancés séparément.
 - **Des réseaux `internal: true`.** Un service qui doit sortir sur Internet rejoint en plus un réseau à lui seul : Traefik ne doit avoir qu'un seul réseau avec passerelle, sinon ses ports pourraient être publiés par le mauvais.
 - **Des noms de secrets, réseaux et volumes propres au dépôt**, sauf un réseau volontairement partagé, déclaré à l'identique des deux côtés. Compose fusionne sans prévenir deux ressources de même nom.
@@ -462,10 +519,10 @@ Dans son `docker-compose.yml` :
 Dans le dépôt :
 
 - Une branche **`main` qui correspond à la dernière release**, avec une image Docker `latest`. La CI le fait déjà.
-- Un **`.env.example`** à jour : `sync-env.sh` s'en sert pour créer `env/` et repérer les nouvelles variables. Les commentaires restent sur leur propre ligne, car après une valeur vide, Compose les lirait comme la valeur. Les variables de développement y sont commentées.
+- Un **`.env.example`** à jour, avec les valeurs publiques d'econoris.fr et sans aucune valeur privée : `sync-env.sh` s'en sert pour créer `env/` et repérer les nouvelles variables. Les commentaires restent sur leur propre ligne, car après une valeur vide, Compose les lirait comme la valeur. Les variables de développement y sont commentées.
 
 Pour ajouter un dépôt :
 
 1. Ajouter son `include` dans `docker-compose.yml`.
-2. S'il a besoin d'un `.env` : ajouter son `project_directory`, puis son `sync_env_file` et sa fonction `configure_…` dans `scripts/sync-env.sh`.
+2. S'il a besoin d'un `.env` : ajouter son `project_directory` (`env/api` pour `econoris-api`), puis son nom dans `ENV_NAMES` et sa fonction `configure_…` dans `scripts/sync-env.sh`.
 3. S'il est exposé : ajouter son réseau au service `traefik` dans `docker-compose.override.yml`, et sa route dans `dynamic/routes.yml` d'`econoris-proxy`.
