@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Changes the passwords of the database in PostgreSQL and in env/database/secrets/: the one of its
-# owner and the one of the role of the API. Then restarts the API, which reads its password from there.
+# owner and the one of the role of the API. Then restarts the API, whose env/api/secrets/db_uri holds
+# this last one.
 
 set -euo pipefail
 
@@ -74,7 +75,7 @@ change_password_in_postgresql() {
 }
 
 
-# Only the API, which reads its password when it starts. PostgreSQL reads the file of the owner at
+# Only the API, which reads its DB_URI_FILE when it starts. PostgreSQL reads the file of the owner at
 # its first start only, and econoris-migrate and econoris-api-role read the new files at the next
 # deployment. Forced, because Compose does not detect a change in a mounted file.
 restart_api() {
@@ -111,11 +112,13 @@ cd "${project_directory}"
 
 check_password_file "${DATABASE_PASSWORD_FILE}"
 check_password_file "${API_DATABASE_PASSWORD_FILE}"
+check_password_file "${API_DATABASE_URI_FILE}"
 
 # The API first: if its role does not exist yet, the script stops before changing anything.
 # Restarted at once, so that a failure on the owner cannot leave it with an outdated password.
 change_password_in_postgresql "${API_DATABASE_ROLE}" "${api_password}"
 write_secret_file "${API_DATABASE_PASSWORD_FILE}" "${api_password}"
+write_api_database_uri
 restart_api
 
 change_password_in_postgresql CURRENT_USER "${owner_password}"
