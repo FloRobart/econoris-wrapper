@@ -7,6 +7,9 @@ set -euo pipefail
 project_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly project_directory
 
+# shellcheck source=lib/env-file.sh
+source "${project_directory}/scripts/lib/env-file.sh"
+
 
 print_usage() {
     cat <<EOF
@@ -17,11 +20,12 @@ Utilisation : $(basename "$0") [-h]
   Tout est mis à jour d'un coup : Traefik, base, migrations, API, application web et vitrine.
 
   Dans l'ordre, il :
-    1. vérifie env/ et s'arrête s'il manque quelque chose ;
+    1. recopie les valeurs du fichier .env dans env/, et s'arrête s'il manque quelque chose ;
     2. télécharge les images ;
     3. sauvegarde et chiffre la base, si elle tourne déjà ;
     4. démarre tout et applique les migrations manquantes ;
-    5. recrée le conteneur de l'application web.
+    5. recrée le conteneur de l'application web, et ceux de Traefik et de l'API si un de
+       leurs fichiers privés a changé dans env/.
 
   On peut le relancer sans risque : seul ce qui a changé redémarre, en plus de
   l'application web, coupée un court instant à chaque lancement.
@@ -48,6 +52,36 @@ EOF
 
 is_database_running() {
     [[ -n "$(docker compose ps --status running --quiet econoris-database)" ]]
+}
+
+
+# Whether one of the files that a service reads when it starts has changed since then. False when the
+# service does not run: there is no Traefik in a local trial, nor with flower-garden.
+is_outdated() {
+    local service="$1"
+    shift
+    local files=("$@")
+    local file
+    local container_id
+    local start_date
+    local start_time
+
+    container_id="$(docker compose ps --status running --quiet "${service}")"
+    if [[ -z "${container_id}" ]]; then
+        return 1
+    fi
+
+    start_date="$(docker inspect --format '{{.State.StartedAt}}' "${container_id}")"
+    start_time="$(date --date "${start_date}" +%s)"
+
+    # Not the date of the content (%Y): a file restored from a backup keeps an old one
+    for file in "${files[@]}"; do
+        if (( $(stat --format %Z "${file}") >= start_time )); then
+            return 0
+        fi
+    done
+
+    return 1
 }
 
 
@@ -80,7 +114,18 @@ fi
 docker compose up --detach --wait --remove-orphans
 
 # Compose does not detect a change in a mounted file, and the running container would keep
-# serving the previous version. This container is stateless, so recreating it costs nothing.
-docker compose up --detach --wait --no-deps --force-recreate econoris-app
+# using the previous version. The one of the web application is recreated every time: it is
+# stateless, so it costs nothing.
+services_to_recreate=(econoris-app)
+
+if is_outdated traefik "${PROXY_INSTANCE_ROUTES_FILE}"; then
+    services_to_recreate+=(traefik)
+fi
+
+if is_outdated econoris-api "${API_PRIVATE_FILES[@]}"; then
+    services_to_recreate+=(econoris-api)
+fi
+
+docker compose up --detach --wait --no-deps --force-recreate "${services_to_recreate[@]}"
 
 docker compose ps --all

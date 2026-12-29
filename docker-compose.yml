@@ -13,6 +13,9 @@
 #
 # project_directory gives each repository its own folder in env/: this is where the
 # ".env" of its docker-compose.yml is read from.
+#
+# Only the ".env" next to this file is filled in by hand: scripts/sync-env.sh copies its
+# values into env/. Compose reads it too, and prefers it to the ones of env/.
 # ============================================
 
 name: econoris

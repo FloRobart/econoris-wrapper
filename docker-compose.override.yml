@@ -1,5 +1,5 @@
-# What links the repositories together: no repository can declare it in its own
-# docker-compose.yml, which must stay valid without the others.
+# What links the repositories together, and what belongs to this server only: no repository can
+# declare it in its own docker-compose.yml, which must stay valid without the others.
 
 services:
   traefik:
@@ -9,18 +9,24 @@ services:
       - econoris-app-net
       - econoris-vitrine-net
 
-  econoris-api:
-    environment:
-      # Its own role, created by econoris-api-role of econoris-database: it can only read and write
-      # the rows of the tables. Forced here, so that an older env/api/.env cannot keep the owner.
-      DB_USER: econoris_api
+    # Routes that only exist on this server, over the empty file of dynamic/ of econoris-proxy.
+    # scripts/sync-env.sh creates this file, and scripts/deploy.sh recreates Traefik when it changes.
+    volumes:
+      - type: bind
+        source: ./env/proxy/instance-routes.yml
+        target: /etc/traefik/dynamic/instance-routes.yml
+        read_only: true
+        bind:
+          create_host_path: false
 
+  econoris-api:
     depends_on:
       # A failed migration keeps the API from starting on an outdated schema
       econoris-migrate:
         condition: service_completed_successfully
 
-      # The role of the API must exist, with the password of its secret, before the API connects
+      # The role of the API must exist, with the password of DB_URI_FILE, before the API connects.
+      # This role can only read and write the rows of the tables: the API never uses the owner.
       econoris-api-role:
         condition: service_completed_successfully
 
@@ -29,7 +35,13 @@ services:
       econoris-database:
         condition: service_healthy
 
-secrets:
-  # The password of the role of the API: econoris-api-role applies the same file in PostgreSQL
-  api_db_password:
-    file: ./env/database/secrets/api_db_password
+  econoris-app:
+    # The addresses the application may call, over the ones of its image: those of the .env.
+    # Written by scripts/sync-env.sh
+    volumes:
+      - type: bind
+        source: ./env/app/api-sources.conf
+        target: /etc/nginx/conf.d/api-sources.conf
+        read_only: true
+        bind:
+          create_host_path: false
